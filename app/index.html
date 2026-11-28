@@ -734,6 +734,11 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   }
 
   function post(by, text, extra = {}) { S.feed.unshift({ id: "f" + now() + Math.random().toString(36).slice(2, 6), at: now(), by, text, thanks: [], ...extra }); }
+  // Letzte Fehlermeldungen der App, nur für „Fehler melden“ (bleiben im Speicher, werden nie von selbst verschickt)
+  const RECENT_ERRORS = [];
+  const noteError = m => { RECENT_ERRORS.push(`${new Date().toISOString().slice(11, 19)} ${String(m).slice(0, 280)}`); if (RECENT_ERRORS.length > 10) RECENT_ERRORS.shift(); };
+  window.addEventListener("error", e => noteError(e.message || "Fehler"));
+  window.addEventListener("unhandledrejection", e => noteError(e.reason?.message || e.reason || "Promise abgelehnt"));
   function toast(msg) { document.querySelectorAll(".toast").forEach(t => t.remove()); const el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); el.textContent = msg; document.body.append(el); setTimeout(() => el.remove(), 3600); }
 
   // ---------- Bewertung ----------
@@ -1472,7 +1477,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   function sheetMore() {
     const nVac = S.vacations.filter(v => v.status === "pending" && v.who !== S.me && !v.approvals.includes(S.me) && !v.rejections.includes(S.me)).length;
     const items = [["urlaub", "Urlaub", nVac], ["hilfe", "Vertretungen", nOpenWg()], ["settings", "WG-Einstellungen"], ...(hasRules() ? [["ordnung", "Hausordnung"]] : [])];
-    openSheet(`<h2>Mehr</h2><div class="morelist">${items.map(([k, l, c]) => `<button type="button" data-tab="${k}"><span>${l}</span>${c ? `<span class="count pill help">${c}</span>` : `<span aria-hidden="true">›</span>`}</button>`).join("")}<button type="button" data-intro="1"><span>So funktioniert Flurfunk</span><span aria-hidden="true">›</span></button><button type="button" data-tour><span>Kurze Tour durch die App</span><span aria-hidden="true">›</span></button></div><div class="row"><button type="button" class="btn" data-close-btn>Schließen</button></div>`);
+    openSheet(`<h2>Mehr</h2><div class="morelist">${items.map(([k, l, c]) => `<button type="button" data-tab="${k}"><span>${l}</span>${c ? `<span class="count pill help">${c}</span>` : `<span aria-hidden="true">›</span>`}</button>`).join("")}<button type="button" data-intro="1"><span>So funktioniert Flurfunk</span><span aria-hidden="true">›</span></button><button type="button" data-tour><span>Kurze Tour durch die App</span><span aria-hidden="true">›</span></button><button type="button" data-report><span>Fehler melden</span><span aria-hidden="true">›</span></button></div><div class="row"><button type="button" class="btn" data-close-btn>Schließen</button></div>`);
   }
 
   // ---------- Hilfe auf jeder Seite ----------
@@ -1888,6 +1893,35 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     toast(`Du siehst die App jetzt als ${P(S.me).name}${S.me === S.settings.admin ? " (Admin)" : ""}.`);
   }
 
+  // ---------- Fehler melden ----------
+  // Geht an den Leitstand (eigener Server). Dort wird er gesichtet und erst nach Freigabe zu einer Aufgabe für die Entwicklung.
+  // Mit geht nur, was unten im Formular steht – keine WG-Daten, keine Namen, kein Einladungscode.
+  const REPORT_URL = "https://leitstand.91-98-206-40.sslip.io/api/report";
+  const APP_VERSION = "6c1d70e";
+  const reportMeta = () => ({ app: "flurfunk", version: APP_VERSION.startsWith("__") ? "dev" : APP_VERSION,
+    view: appMode() === "wg" ? String(S.tab || "") : `start:${A.step}`, ua: navigator.userAgent, errors: RECENT_ERRORS.slice() });
+  function sheetReport() {
+    const m = reportMeta();
+    openSheet(`<h2>Fehler melden</h2><p class="lead">Was ist passiert, und was hättest du erwartet? Die Meldung geht an die Entwicklung von Flurfunk.</p>
+      <div class="field"><label for="r-text">Was ist passiert?</label><textarea id="r-text" rows="5" maxlength="4000" placeholder="z. B. Nach „Beitreten“ dreht sich der Kreis und nichts passiert."></textarea></div>
+      <div class="field"><label for="r-contact">Kontakt für Rückfragen (optional)</label><input id="r-contact" maxlength="120" placeholder="Name oder E-Mail"></div>
+      <details><summary class="hint" style="cursor:pointer">Was mitgeschickt wird</summary><p class="hint">Dein Text, der Kontakt (falls angegeben), die App-Version ${esc(m.version)}, die Ansicht „${esc(m.view)}“, Browser und Gerät (${esc(m.ua)})${m.errors.length ? ` und die letzten ${m.errors.length} Fehlermeldungen der App` : ""}. Keine WG-Daten, keine Namen, kein Einladungscode.</p></details>
+      <p class="err" id="r-err" role="alert" hidden></p>
+      <div class="row"><button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-report-send>Senden</button></div>`);
+  }
+  async function sendReport(btn) {
+    const text = ($("#r-text")?.value || "").trim(), err = $("#r-err");
+    const fail = t => { err.textContent = t; err.hidden = false; btn.disabled = false; };
+    if (text.length < 3) return fail("Bitte beschreibe kurz, was passiert ist.");
+    btn.disabled = true;
+    try {
+      const res = await fetch(REPORT_URL, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", referrerPolicy: "no-referrer",
+        body: JSON.stringify({ ...reportMeta(), text, contact: ($("#r-contact")?.value || "").trim() }) });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); return fail(j.error || `Das hat nicht geklappt (Fehler ${res.status}). Versuch es später noch einmal.`); }
+      closeSheet(); toast("Danke! Deine Meldung ist angekommen.");
+    } catch { fail("Keine Verbindung. Versuch es noch einmal, wenn du online bist."); }
+  }
+
   // ---------- Startseite: WG gründen oder beitreten ----------
   // A = Zustand der Startseite (wird nicht gespeichert)
   const A0 = () => ({ step: "start", err: "", ok: "" });
@@ -1968,6 +2002,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
             <button type="button" data-astep="join"><b>Einer WG beitreten</b><span>Mit dem Code von einem Mitbewohner.</span><i aria-hidden="true">›</i></button>
             <button type="button" data-demo><b>Mit Beispiel-WG ausprobieren</b><span>Fünf Mitbewohner und zwölf Wochen Verlauf. Teile den Code mit einem zweiten Gerät, um den Abgleich zu sehen.</span><i aria-hidden="true">›</i></button>
           </div>
+          <div class="links"><button type="button" class="linkbtn" data-report>Fehler melden</button></div>
           ${hasCore() ? "" : `<p class="lock">Das Sync-Modul fehlt in dieser Datei (index.html direkt geöffnet?). Die WG funktioniert dann nur auf diesem Gerät. Baue die App mit „python build_app.py“.</p>`}`;
     }
     return `<div class="onboard"><div class="hero"><span class="logo">${LOGO_SVG}</span><p class="kicker">Hausplan · füreinander da</p><h1>Flurfunk</h1><p>Putzplan, Urlaub und Vertretungen für eure WG. Eure Daten werden auf euren Geräten verschlüsselt, der Server sieht nur verschlüsselte Daten.</p></div>${body}</div>`;
@@ -2141,6 +2176,8 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     if (b.id === "acct" || b.id === "sync" || d.device !== undefined) { sheetDevice(); return; }
     if (d.astep) { setA({ step: d.astep }); return; }
     if (d.scan !== undefined) { sheetScan(); return; }
+    if (d.report !== undefined) { sheetReport(); return; }
+    if (d.reportSend !== undefined) { sendReport(b); return; }
     if (d.demo !== undefined) {
       seed(); const hh = {}; for (const k of HH_KEYS) hh[k] = S[k];
       createHousehold(hh).then(() => { render(); toast("Beispiel-WG angelegt. Oben rechts siehst du den Sync-Status."); });
