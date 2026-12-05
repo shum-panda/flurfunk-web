@@ -277,10 +277,16 @@ input.sm[type="number"] { width: 80px; font-family: var(--f-mono); }
 .field input, .field select, .field textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
 .field input[type="number"] { font-family: var(--f-mono); max-width: 140px; }
 .sheet .row { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+/* Zweistufiges Löschen: beide Beschriftungen liegen übereinander, der Knopf ist von Anfang an so breit wie „Wirklich löschen?“.
+   Sonst bricht die Zeile beim ersten Tippen um und der zweite Tipp an derselben Stelle geht ins Leere. */
+.btn.del2 { display: inline-grid; justify-items: start; margin-right: auto; color: var(--late); }
+.btn.del2 > span { grid-area: 1 / 1; }
+.btn.del2 > span + span, .btn.del2.armed > span:first-child { visibility: hidden; }
+.btn.del2.armed > span + span { visibility: visible; }
 .photo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .photo img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
 
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 15px; z-index: 30; max-width: calc(100% - 32px); }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 15px; z-index: 30; max-width: calc(100% - 32px); pointer-events: none; }
 footer { margin-top: 36px; color: var(--muted); font-size: 13px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 14px; }
 footer button { background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 0; font-size: 13px; }
 
@@ -299,6 +305,12 @@ footer button { background: none; border: 0; color: var(--muted); text-decoratio
 .bottom button[aria-current="page"] { color: var(--accent); }
 .bottom .dot { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 16px; height: 16px; border-radius: 8px; background: var(--help); color: var(--surface); font-size: 10px; display: grid; place-items: center; padding: 0 4px; font-family: var(--f-mono); }
 .morelist { display: grid; gap: 6px; }
+/* Hilfe hinter ?-Symbolen: oben in der Kopfzeile (Hilfe zur Seite) und an Überschriften (Erklärtexte, class expl) */
+.helpq, .tipq { display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--accent); font: 600 13px/1 var(--f-body, inherit); cursor: pointer; padding: 0; vertical-align: middle; }
+.helpq { width: 32px; height: 32px; font-size: 15px; }
+.tipq { width: 22px; height: 22px; margin-left: 4px; }
+.tipq[aria-expanded="true"] { background: var(--accent-soft); border-color: transparent; }
+.helplist { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .help { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 15px; }
 .help summary { cursor: pointer; font-weight: 600; color: var(--accent); list-style: none; display: flex; align-items: center; gap: 8px; }
 .help summary::-webkit-details-marker { display: none; }
@@ -419,7 +431,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
 <div class="wrap">
   <header class="top">
     <div class="brand"><span class="logo" aria-hidden="true" id="logo"></span><b>Flurfunk</b><span id="sub"></span></div>
-    <div class="who"><button type="button" class="syncchip" id="sync" hidden></button><span id="demo-who"><label for="me">Ansicht als</label> <select id="me"></select></span><button type="button" class="acct" id="acct" aria-label="Dieses Gerät"></button></div>
+    <div class="who"><button type="button" class="syncchip" id="sync" hidden></button><span id="demo-who"><label for="me">Ansicht als</label> <select id="me"></select></span><button type="button" class="helpq" id="helpq" aria-label="Hilfe zu dieser Seite" hidden>?</button><button type="button" class="acct" id="acct" aria-label="Dieses Gerät"></button></div>
   </header>
   <nav class="tabs" role="tablist" id="tabs"></nav>
   <div id="app"></div>
@@ -538,7 +550,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       meta: { id: uid("hh"), name, address: address || "", created: now(), schema: 1 },
       settings: DEFAULT_SETTINGS(me),
       parties: [{ id: me, name: myName, short: myName.split(" ")[0], flat: "" }],
-      tasks: DEFAULT_TASKS(), vacations: [], overrides: {}, done: {}, ratings: {}, notes: {}, claims: {}, distributed: {},
+      tasks: [], vacations: [], overrides: {}, done: {}, ratings: {}, notes: {}, claims: {}, distributed: {}, // Aufgaben: Pakete wählt man gleich danach (sheetStart)
       requests: [], feed: [{ id: uid("f"), at: now(), by: me, text: `hat ${name} in Flurfunk angelegt.`, thanks: [] }],
       nudged: {}, jobs: [], rules: [], nudges: [], ledger: [], subs: []
     };
@@ -643,7 +655,9 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   const splitKey = k => { const [tid, wk] = k.split(":"); return [T(tid) || GONE(tid), Number(wk)]; };
   // Wochen sind in S relativ zur aktuellen Woche (0 = diese Woche), im WG-Dokument absolut (CUR + wk).
   // So meinen zwei Geräte mit derselben Zahl dieselbe Woche, egal wann sie die App geöffnet haben.
-  const active = (t, wk) => { const n = t.every || 1; return (((wk + CUR - (t.offset || 0)) % n) + n) % n === 0; };
+  // t.added: wann die Aufgabe angelegt wurde. Eine Woche, deren Termin da schon vorbei war, zählt nicht (sonst ist eine
+  // neue Aufgabe sofort überfällig); ältere Aufgaben ohne added gelten wie bisher.
+  const active = (t, wk) => { const n = t.every || 1; return (((wk + CUR - (t.offset || 0)) % n) + n) % n === 0 && !(t.added && dueDate(t, wk) < t.added); };
   const nextWeek = t => { for (let w = 0; w <= (t.every || 1); w++) if (active(t, w)) return w; return 0; };
   // Seltene Aufgabe in die Woche legen, in der bisher am wenigsten Aufwand anfällt
   function spreadOffset(t, others) {
@@ -739,6 +753,8 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   const noteError = m => { RECENT_ERRORS.push(`${new Date().toISOString().slice(11, 19)} ${String(m).slice(0, 280)}`); if (RECENT_ERRORS.length > 10) RECENT_ERRORS.shift(); };
   window.addEventListener("error", e => noteError(e.message || "Fehler"));
   window.addEventListener("unhandledrejection", e => noteError(e.reason?.message || e.reason || "Promise abgelehnt"));
+  // Zweistufiges Löschen: zweite Beschriftung zeigen (Breite bleibt gleich, siehe .del2)
+  function armDelete(b) { b.classList.add("armed"); b.firstElementChild?.setAttribute("aria-hidden", "true"); b.lastElementChild?.removeAttribute("aria-hidden"); }
   function toast(msg) { document.querySelectorAll(".toast").forEach(t => t.remove()); const el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); el.textContent = msg; document.body.append(el); setTimeout(() => el.remove(), 3600); }
 
   // ---------- Bewertung ----------
@@ -788,15 +804,15 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
         <div><h1>${wk === 0 ? "Diese Woche" : wk === 1 ? "Nächste Woche" : wk === -1 ? "Letzte Woche" : weekLabel(wk)}</h1><span class="range">${weekLabel(wk)} · ${fmtD(m)}–${fmtD(e)}</span></div>
         <div class="pager"><button type="button" class="icon-btn" data-wk="-1">← Zurück</button>${wk !== 0 ? `<button type="button" class="icon-btn" data-wk="0">Heute</button>` : ""}<button type="button" class="icon-btn" data-wk="1">Weiter →</button></div>
       </div>
-      ${helpBox("woche")}
       ${wk === 0 ? remindBanner() : ""}${banner}${vacBanner}${listBanner}
-      ${list.length ? `<div class="tasks">${list.map(t => taskCard(t, wk, fc)).join("")}</div>` : `<p class="hint">In dieser Woche ist nichts geplant.</p>`}
+      ${!S.tasks.length ? `<section class="addtasks"><h2>Noch keine Aufgaben</h2>${isAdmin() ? `<div class="actions"><button type="button" class="btn primary" data-start>Aufgabenpaket wählen</button></div>` : `<p class="hint">${esc(P(S.settings.admin)?.short || "Der Admin")} legt die Aufgaben an.</p>`}</section>`
+        : list.length ? `<div class="tasks">${list.map(t => taskCard(t, wk, fc)).join("")}</div>` : `<p class="hint">In dieser Woche ist nichts geplant.</p>`}
       <section class="addtasks">
         <h2>Aufgabe fehlt?</h2>
         ${isAdmin()
-          ? `<p class="hint">Leg eine eigene Aufgabe an, auch für mehrmals pro Woche oder zweimal im Jahr, oder übernimm ein fertiges Paket. Ändern und löschen kannst du sie unter Mehr → WG-Einstellungen.</p>
+          ? `<p class="hint expl">Leg eine eigene Aufgabe an, auch für mehrmals pro Woche oder zweimal im Jahr, oder übernimm ein fertiges Paket. Ändern und löschen kannst du sie unter Mehr → WG-Einstellungen.</p>
         <div class="actions"><button type="button" class="btn primary" data-tedit="new">Neue Aufgabe</button><button type="button" class="btn" data-market>Aufgabenpakete</button></div>`
-          : `<p class="hint">Aufgaben anlegen kann ${esc(P(S.settings.admin)?.short || "der Admin")}. Schlag vor, was fehlt: Der Vorschlag erscheint im Flurfunk.</p>
+          : `<p class="hint expl">Aufgaben anlegen kann ${esc(P(S.settings.admin)?.short || "der Admin")}. Schlag vor, was fehlt: Der Vorschlag erscheint im Flurfunk.</p>
         <div class="actions"><button type="button" class="btn" data-tsuggest>Aufgabe vorschlagen</button></div>`}
       </section>`;
   }
@@ -854,7 +870,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     const weeks = liste ? [-4, -3, -2, -1, 0, 1, 2, 3] : [-1, 0, 1, 2, 3, 4, 5, 6];
     return `
       <h1 class="section-title">${liste ? "Aufgabenliste" : "Putzplan"}</h1>
-      <p class="lead">${liste ? "Jeder nimmt sich in der Woche selbst Aufgaben. Hier siehst du, wer was gemacht hat und wer was übernommen hat." : "Die Aufgaben wechseln jede Woche reihum unter allen, die da sind. Wer im Urlaub ist, wird übersprungen."} Deine Felder sind markiert.</p>
+      <p class="lead expl">${liste ? "Jeder nimmt sich in der Woche selbst Aufgaben. Hier siehst du, wer was gemacht hat und wer was übernommen hat." : "Die Aufgaben wechseln jede Woche reihum unter allen, die da sind. Wer im Urlaub ist, wird übersprungen."} Deine Felder sind markiert.</p>
       <div class="tablewrap"><table>
         <thead><tr><th>Aufgabe</th>${weeks.map(w => `<th class="wk ${w === 0 ? "cur" : ""}">${weekLabel(w)}</th>`).join("")}</tr></thead>
         <tbody>${TASKS().filter(t => weeks.some(w => active(t, w))).map(t => `<tr><th scope="row" style="color:var(--ink)">${esc(t.title)}</th>${weeks.map(w => {
@@ -897,6 +913,8 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   }
 
   function viewStats() {
+    // Eine neue WG: noch nichts erledigt, also nur ein Satz statt leerer Tabellen
+    if (!Object.keys(S.done).length) return `<h1 class="section-title">Statistik</h1><p class="lead">Noch nichts erledigt. Sobald ihr Aufgaben abhakt, steht hier, wer wie viel gemacht hat.</p>`;
     const range = S.statRange, D = statsData(range);
     const total = D.rows.reduce((s, r) => s + r.n, 0);
     const allR = D.rows.flatMap(r => Object.keys(S.done).filter(k => S.done[k].by === r.p.id && splitKey(k)[1] >= D.from).flatMap(ratingsOfKey));
@@ -910,7 +928,6 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
         <div><h1 class="section-title">Statistik</h1><span class="range">${weekLabel(D.from)} bis ${weekLabel(D.to)}</span></div>
         <div class="seg" role="group" aria-label="Zeitraum">${[[4, "4 Wochen"], [8, "8 Wochen"], [12, "12 Wochen"]].map(([n, l]) => `<button type="button" data-range="${n}" aria-pressed="${range === n}">${l}</button>`).join("")}</div>
       </div>
-      ${helpBox("stats")}
       <div class="cards">
         <div class="card"><h3>Erledigt in der WG</h3><span class="amt">${total}</span><span class="hint">Aufgaben im Zeitraum</span></div>
         ${D.showRating ? `<div class="card"><h3>Ø Bewertung WG</h3><span class="amt">${allR.length ? num1(avgOf(allR)) : "–"}</span><span class="hint">${allR.length} Bewertungen</span></div>` : ""}
@@ -918,13 +935,13 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       </div>
       ${ptsOn() ? `<section class="pointsbox">
         <h2>Punktekonto</h2>
-        <p class="hint">Wer eine überfällige Aufgabe von jemandem übernimmt und erledigt, bekommt ihre Punkte von dieser Person. Mit Pluspunkten kannst du eigene Aufgaben an jemanden im Minus abgeben.</p>
+        <p class="hint expl">Wer eine überfällige Aufgabe von jemandem übernimmt und erledigt, bekommt ihre Punkte von dieser Person. Mit Pluspunkten kannst du eigene Aufgaben an jemanden im Minus abgeben.</p>
         <ul class="ledger">${S.parties.slice().sort((a, b) => balance(b.id) - balance(a.id)).map(p => { const n = balance(p.id); return `<li>${avatar(p.id)}<span class="grow"><b>${esc(youOr(p.id))}</b></span><span class="pill ${n < 0 ? "late" : n > 0 ? "done" : "open"}">${fmtPts(n)}</span></li>`; }).join("")}</ul>
       </section>` : ""}
 
       <section class="panel">
         <h2>Aufwand pro anwesender Woche</h2>
-        <p class="hint">Punkte nach Aufwand, geteilt durch die Wochen, in denen die Person da war. Urlaub ist damit kein Nachteil.</p>
+        <p class="hint expl">Punkte nach Aufwand, geteilt durch die Wochen, in denen die Person da war. Urlaub ist damit kein Nachteil.</p>
         <div class="hbars">${sorted.map(r => `
           <div class="hbar" title="${esc(r.p.name)}: ${r.pts} Punkte in ${r.presentW} Wochen">
             <span class="nm">${esc(r.p.short)}${r.p.id === S.me ? " (du)" : ""}${r.vacW ? `<small>${r.vacW} ${r.vacW === 1 ? "Woche" : "Wochen"} Urlaub</small>` : ""}</span>
@@ -943,7 +960,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
             </tbody>
           </table>
         </div>
-        <p class="hint">„Für andere“: als Vertretung oder Tausch übernommen. „Abgegeben“: an Mitbewohner weitergegeben.</p>
+        <p class="hint expl">„Für andere“: als Vertretung oder Tausch übernommen. „Abgegeben“: an Mitbewohner weitergegeben.</p>
       </section>
 
       <section class="panel">
@@ -960,7 +977,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
 
       <section class="panel">
         <h2>Wie schnell wird was erledigt</h2>
-        <p class="hint">Durchschnittlich so viele Tage nach Wochenbeginn. ${S.settings.mode === "liste" ? "Beliebte Aufgaben sind schnell weg, die übrigen werden verteilt." : "In der Aufgabenliste zeigt das, welche Aufgaben beliebt sind."}</p>
+        <p class="hint expl">Durchschnittlich so viele Tage nach Wochenbeginn. ${S.settings.mode === "liste" ? "Beliebte Aufgaben sind schnell weg, die übrigen werden verteilt." : "In der Aufgabenliste zeigt das, welche Aufgaben beliebt sind."}</p>
         <div class="hbars">${D.speed.slice().sort((a, b) => (a.d ?? 9) - (b.d ?? 9)).map(s => `
           <div class="hbar" title="${esc(s.t.title)}: Ø ${s.d != null ? num1(s.d) : "–"} Tage">
             <span class="nm">${esc(s.t.title.split(" ")[0])}</span>
@@ -986,7 +1003,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     const need = v => S.settings.vacation.approval === "all" ? `${v.approvals.length} von ${others(v.who)} Zustimmungen` : `braucht 1 Zustimmung${v.approvals.length ? " (erteilt)" : ""}`;
     return `
       <h1 class="section-title">Urlaub</h1>
-      <p class="lead">Jeder hat ${V.weeks} ${V.weeks === 1 ? "Woche" : "Wochen"} Standardurlaub im Jahr. Die werden sofort eingetragen. Wer mehr braucht, beantragt zusätzlichen Urlaub. Den müssen ${V.approval === "all" ? "alle anderen" : "eine andere Person aus der WG"} bestätigen. Während des Urlaubs werden die Aufgaben auf die anderen verteilt, und die Woche zählt nicht in der Statistik.</p>
+      <p class="lead expl">Jeder hat ${V.weeks} ${V.weeks === 1 ? "Woche" : "Wochen"} Standardurlaub im Jahr. Die werden sofort eingetragen. Wer mehr braucht, beantragt zusätzlichen Urlaub. Den müssen ${V.approval === "all" ? "alle anderen" : "eine andere Person aus der WG"} bestätigen. Während des Urlaubs werden die Aufgaben auf die anderen verteilt, und die Woche zählt nicht in der Statistik.</p>
       <section class="panel">
         <h2>Dein Standardurlaub ${year}</h2>
         <div class="allow">
@@ -1025,10 +1042,10 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   // ---------- Einstellungen ----------
   function viewSettings() {
     const s = S.settings, R = s.rating, V = s.vacation, dis = isAdmin() ? "" : "disabled";
-    const sw = (id, on, label, desc) => `<div class="row"><label class="t" for="${id}">${label}</label><span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${dis}><span></span></span>${desc ? `<p>${desc}</p>` : ""}</div>`;
+    const sw = (id, on, label, desc) => `<div class="row"><label class="t" for="${id}">${label}</label><span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${dis}><span></span></span>${desc ? `<p class="expl">${desc}</p>` : ""}</div>`;
     return `
       <h1 class="section-title">WG-Einstellungen</h1>
-      ${isAdmin() ? `<p class="lead">Du bist Admin. Änderungen gelten sofort für alle.</p>` : `<p class="lock">Nur ${esc(P(s.admin).name)} kann die Einstellungen ändern.${S.meta?.demo ? ` Wechsle oben zu ${esc(P(s.admin).short)}, um es auszuprobieren.` : ""}</p>`}
+      ${isAdmin() ? `<p class="lead expl">Du bist Admin. Änderungen gelten sofort für alle.</p>` : `<p class="lock">Nur ${esc(P(s.admin).name)} kann die Einstellungen ändern.${S.meta?.demo ? ` Wechsle oben zu ${esc(P(s.admin).short)}, um es auszuprobieren.` : ""}</p>`}
       <div class="settings">
         <section class="set">
           <h2>Wie werden Aufgaben verteilt?</h2>
@@ -1036,7 +1053,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
             <label><input type="radio" name="s-mode" value="plan" ${s.mode === "plan" ? "checked" : ""} ${dis}>Putzplan mit fester Reihenfolge</label>
             <label><input type="radio" name="s-mode" value="liste" ${s.mode === "liste" ? "checked" : ""} ${dis}>Aufgabenliste zum Selbernehmen</label>
           </div>
-          <p class="hint">${s.mode === "plan" ? "Jede Woche ist eine andere Person dran. Wer im Urlaub ist, wird übersprungen." : "Jeder nimmt sich in der Woche Aufgaben selbst. Was übrig bleibt, wird an die verteilt, die am wenigsten Aufwand hatten."}</p>
+          <p class="hint expl">${s.mode === "plan" ? "Jede Woche ist eine andere Person dran. Wer im Urlaub ist, wird übersprungen." : "Jeder nimmt sich in der Woche Aufgaben selbst. Was übrig bleibt, wird an die verteilt, die am wenigsten Aufwand hatten."}</p>
           ${s.mode === "liste" ? `<div class="row"><label class="t" for="s-dist">Übrige Aufgaben verteilen am</label><select id="s-dist" class="sm" ${dis}>${[2, 3, 4].map(d => `<option value="${d}" ${s.distDay === d ? "selected" : ""}>${DAYS[d]}, 12 Uhr</option>`).join("")}</select></div>` : ""}
           ${sw("s-p-on", s.points?.enabled !== false, "Überfällige Aufgaben übernehmen und Punkte sammeln", "Ist eine Aufgabe überfällig, kann jemand anderes sie übernehmen und bekommt beim Erledigen ihre Punkte von der Person, die dran war. Wer im Plus ist, kann eigene Aufgaben an Mitbewohner im Minus abgeben.")}
         </section>
@@ -1044,7 +1061,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
           <h2>Aufgaben (${S.tasks.length})</h2>
           ${S.tasks.length ? S.tasks.map(t => `<div class="row trow"><span class="t" style="font-weight:600">${esc(t.title)}</span>${isAdmin() ? `<button type="button" class="btn small" data-tedit="${t.id}">Ändern</button>` : ""}<p>${isMulti(t) ? freqTxt(t) : `${everyTxt(t.every || 1)} · bis ${DAYS[t.due]}`} · ${"●".repeat(t.points)}${"○".repeat(3 - t.points)} ${PTS_TXT[t.points - 1]}${(t.every || 1) > 1 ? ` · nächstes Mal ${weekLabel(nextWeek(t))}` : ""}</p></div>`).join("") : `<p class="hint">Noch keine Aufgaben. Übernimm ein Paket oder lege selbst welche an.</p>`}
           ${isAdmin() ? `<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-market>Aufgabenpakete ansehen</button><button type="button" class="btn" data-tedit="new">Eigene Aufgabe anlegen</button></div>` : ""}
-          <p class="hint">Der Aufwand bestimmt die Punkte in der Statistik und die Verteilung in der Aufgabenliste. Seltene Aufgaben werden über die Wochen verteilt, damit nicht alles auf einmal kommt.</p>
+          <p class="hint expl">Der Aufwand bestimmt die Punkte in der Statistik und die Verteilung in der Aufgabenliste. Seltene Aufgaben werden über die Wochen verteilt, damit nicht alles auf einmal kommt.</p>
         </section>
         <section class="set">
           <h2>Bewertungen und Anmerkungen</h2>
@@ -1057,7 +1074,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
         </section>
         <section class="set">
           <h2>Erinnerungen und Anstupsen</h2>
-          <div class="row"><span class="t" style="font-weight:600">Erinnerungen</span><p>Wer Flurfunk öffnet, sieht oben in der Woche, was heute fällig oder überfällig ist. Mit Benachrichtigungen kommt das jeden Morgen um ${REMIND_HOUR} Uhr aufs Handy, aber nur an Tagen, an denen etwas ansteht.</p></div>
+          <div class="row"><span class="t" style="font-weight:600">Erinnerungen</span><p class="expl">Wer Flurfunk öffnet, sieht oben in der Woche, was heute fällig oder überfällig ist. Mit Benachrichtigungen kommt das jeden Morgen um ${REMIND_HOUR} Uhr aufs Handy, aber nur an Tagen, an denen etwas ansteht.</p></div>
           ${pushRow()}
           ${sw("s-n-on", s.nudge?.enabled, "Anstupsen erlauben", "Mitbewohner können jemanden an eine offene Aufgabe dieser Woche erinnern, jede Person höchstens einmal am Tag. Mit Benachrichtigungen kommt die Erinnerung sofort aufs Handy, sonst beim nächsten Öffnen von Flurfunk.")}
           ${s.nudge?.enabled ? `<div class="row"><span class="t" style="font-weight:600">Wer angestupst wird, sieht</span><div class="radios"><label><input type="radio" name="s-n-anon" value="1" ${s.nudge.anonymous ? "checked" : ""} ${dis}>nicht, von wem</label><label><input type="radio" name="s-n-anon" value="0" ${!s.nudge.anonymous ? "checked" : ""} ${dis}>den Namen</label></div></div>` : ""}
@@ -1066,7 +1083,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
           <h2>Hausordnung (${S.rules.length})</h2>
           ${S.rules.map(r => `<div class="row trow"><span class="t" style="font-weight:600">${esc(r.title)}</span>${isAdmin() ? `<button type="button" class="btn small" data-redit="${r.id}">Ändern</button>` : ""}<p>${esc(r.text)}</p></div>`).join("")}
           ${ruleActions()}
-          <p class="hint">Solange keine Regeln angelegt sind, wird die Hausordnung in der App nicht angezeigt.</p>
+          <p class="hint expl">Solange keine Regeln angelegt sind, wird die Hausordnung in der App nicht angezeigt.</p>
         </section>
         <section class="set">
           <h2>Urlaub</h2>
@@ -1076,7 +1093,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
         <section class="set">
           <h2>Mitglieder einladen</h2>
           <div class="row"><span class="t" style="font-weight:600">Einladungscode</span><button type="button" class="btn small" data-invite ${HHD?.info?.code ? "" : "disabled"}>Code und QR-Code zeigen</button><p>Neue Mitbewohner öffnen Flurfunk, wählen „Einer WG beitreten“ und geben den Code ein. Ihr Gerät holt sich die verschlüsselten WG-Daten vom Flurfunk-Server und entschlüsselt sie mit dem Code. Sie kommen ab der nächsten Woche in den Plan. Jeder in der WG kann einladen, weil jedes Gerät den Schlüssel kennt.</p></div>
-          <div class="row"><span class="t">Jemand zieht aus?</span><p>Den Code zu wechseln (neuer Schlüssel für alle, die bleiben) kommt in einer späteren Version. Bis dahin: Wer den Code kennt, kann mitlesen.</p></div>
+          <div class="row"><span class="t">Jemand zieht aus?</span><p class="expl">Den Code zu wechseln (neuer Schlüssel für alle, die bleiben) kommt in einer späteren Version. Bis dahin: Wer den Code kennt, kann mitlesen.</p></div>
         </section>
         <section class="set">
           <h2>Admin</h2>
@@ -1096,7 +1113,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     const payOut = S.jobs.filter(j => j.from === S.me && unpaid(j)).reduce((s, j) => s + j.price, 0);
     return `
       <h1 class="section-title">Vertretungen</h1>
-      <p class="lead">Wer eine Aufgabe nicht schafft, gibt sie hier an die WG ab: als Gefallen oder gegen einen Betrag. Jeder in der WG kann übernehmen. Bezahlt wird direkt untereinander, Flurfunk ist daran nicht beteiligt.</p>
+      <p class="lead expl">Wer eine Aufgabe nicht schafft, gibt sie hier an die WG ab: als Gefallen oder gegen einen Betrag. Jeder in der WG kann übernehmen. Bezahlt wird direkt untereinander, Flurfunk ist daran nicht beteiligt.</p>
       <div class="cards">
         <div class="card"><h3>Offene Anfragen</h3><span class="amt">${open.length + swaps.length}</span></div>
         <div class="card"><h3>Du bekommst noch</h3><span class="amt">${eur(getIn)}</span></div>
@@ -1155,7 +1172,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   const ruleActions = () => isAdmin() ? `<div class="actions" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-rsuggest>Vorschläge ansehen</button><button type="button" class="btn" data-redit="new">Eigene Regel</button></div>` : "";
   const viewOrdnung = () => `
     <h1 class="section-title">Hausordnung</h1>
-    <p class="lead">Die wichtigsten Regeln der WG, kurz zusammengefasst.</p>
+    <p class="lead expl">Die wichtigsten Regeln der WG, kurz zusammengefasst.</p>
     ${S.rules.length ? `<div class="rules">${S.rules.map(r => `<div class="rule"><h3>${esc(r.title)}</h3><p>${esc(r.text)}</p>${isAdmin() ? `<button type="button" class="btn quiet small" style="justify-self:start" data-redit="${r.id}">Ändern</button>` : ""}</div>`).join("")}</div>` : `<p class="hint">Noch keine Regeln. Solange keine da sind, sehen die anderen die Hausordnung nicht.</p>`}
     ${ruleActions()}`;
   const hasRules = () => S.rules.length > 0 || isAdmin();
@@ -1165,7 +1182,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       <h2>${id === "new" ? "Neue Regel" : "Regel ändern"}</h2>
       <div class="field"><label for="re-title">Überschrift</label><input id="re-title" type="text" maxlength="50" value="${esc(r.title)}" placeholder="z. B. Ruhezeiten"></div>
       <div class="field"><label for="re-text">Regel</label><textarea id="re-text" rows="3" maxlength="400" placeholder="z. B. Werktags ab 22 Uhr ist es leise.">${esc(r.text)}</textarea></div>
-      <div class="row">${id === "new" ? "" : `<button type="button" class="btn quiet" style="margin-right:auto;color:var(--late)" data-rdel-ask="${id}">Löschen</button>`}<button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-rsave="${id}">Speichern</button></div>`);
+      <div class="row">${id === "new" ? "" : `<button type="button" class="btn quiet del2" data-rdel-ask="${id}"><span>Löschen</span><span aria-hidden="true">Wirklich löschen?</span></button>`}<button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-rsave="${id}">Speichern</button></div>`);
     $("#re-title").focus();
   }
   function saveRule(id) {
@@ -1415,7 +1432,6 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   }
 
   // ---------- Erster Start: die zwei Arten, die Arbeit zu verteilen ----------
-  let introShown = false;
   function sheetIntro(page) {
     DEV.intro = true; saveDevice();
     const cur = S.settings.mode, liste = cur === "liste";
@@ -1505,15 +1521,27 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       "Mitbewohner lädst du mit dem Einladungscode ein."],
     ordnung: () => [isAdmin() ? "Du legst die Regeln an. Nimm Vorschläge und pass sie an oder schreib eigene. Ohne Regeln sehen die anderen diese Seite nicht." : "Die wichtigsten Regeln der WG zum Nachlesen."]
   };
-  const helpOpen = {};
-  function helpBox(tab) {
-    const h = HELP[tab]; if (!h) return "";
-    const open = helpOpen[tab] ?? !DEV.help?.[tab];
-    return `<details class="help" data-help="${tab}" ${open ? "open" : ""}><summary>So funktioniert diese Seite</summary><ul>${h().map(x => `<li>${x}</li>`).join("")}</ul><button type="button" class="linkbtn" data-tour>Kurze Tour durch die App</button></details>`;
+  // Die Hilfe zur Seite: hinter dem ? oben in der Kopfzeile
+  function sheetHelp(tab) {
+    const h = HELP[tab];
+    openSheet(`<h2>So funktioniert diese Seite</h2>${h ? `<ul class="helplist">${h().map(x => `<li>${x}</li>`).join("")}</ul>` : ""}
+      <div class="morelist"><button type="button" data-intro="1"><span>So funktioniert Flurfunk</span><span aria-hidden="true">›</span></button><button type="button" data-tour><span>Kurze Tour durch die App</span><span aria-hidden="true">›</span></button></div>
+      <div class="row"><button type="button" class="btn primary" data-close-btn>Schließen</button></div>`);
   }
-  const markHelpSeen = tab => { if (HELP[tab] && !DEV.help?.[tab]) { DEV.help = { ...(DEV.help || {}), [tab]: true }; saveDevice(); } };
+  // Erklärtexte (class expl) stehen zugeklappt hinter einem ? an ihrer Überschrift
+  function tipify(root) {
+    for (const p of root.querySelectorAll(".expl")) {
+      p.hidden = true;
+      const prev = p.previousElementSibling;
+      const head = prev && /^H[1-4]$/.test(prev.tagName) ? prev : p.closest(".row")?.querySelector(".t") || p.closest("section")?.querySelector("h2");
+      const q = document.createElement("button");
+      q.type = "button"; q.className = "tipq"; q.textContent = "?"; q.setAttribute("aria-label", "Erklärung"); q.setAttribute("aria-expanded", "false");
+      q.onclick = e => { e.stopPropagation(); p.hidden = !p.hidden; q.setAttribute("aria-expanded", String(!p.hidden)); };
+      if (head) head.append(" ", q); else p.before(q);
+    }
+  }
 
-  // ---------- Einführung: Tour mit Hervorhebung, startet auch von selbst, wenn man eine Weile nichts tut ----------
+  // ---------- Einführung: Tour mit Hervorhebung, nur auf Wunsch (? oben, Mehr) ----------
   const TOUR = [
     { tab: "woche", sel: ".weekbar", text: "Das ist deine Woche. Hier steht alles, was diese Woche dran ist." },
     { tab: "woche", sel: ".task.mine, .task", text: () => findEl(".task.mine") ? "Das ist eine deiner Aufgaben, sie ist farbig markiert. Wenn du fertig bist, tippst du auf <b>Erledigt</b>." : "Jede Karte ist eine Aufgabe, mit der Person, die dran ist. Deine eigenen sind farbig markiert, dort tippst du auf <b>Erledigt</b>." },
@@ -1530,7 +1558,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   const findEl = sel => [...document.querySelectorAll(sel)].find(isShown);
   const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   function tourStart(steps = TOUR, single = false) { closeSheet(); TOURST = { i: 0, steps, single }; tourShow(); }
-  function tourEnd(finished) { $("#tour")?.remove(); if (TOURST && !TOURST.single && finished) { DEV.tour = true; saveDevice(); } TOURST = null; armIdle(); }
+  function tourEnd(finished) { $("#tour")?.remove(); if (TOURST && !TOURST.single && finished) { DEV.tour = true; saveDevice(); } TOURST = null; }
   function tourShow() {
     if (!TOURST) return;
     for (; TOURST.i < TOURST.steps.length; TOURST.i++) {
@@ -1559,31 +1587,9 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     tip.style.top = Math.max(12, Math.min(top, vh - th - 12)) + "px";
     tip.style.left = Math.min(Math.max(16, r.left + r.width / 2 - tw / 2), vw - tw - 16) + "px";
   }
-  // Kleine Hinweise, wenn jemand die Tour kennt, aber eine Weile nichts tut (jeder höchstens einmal pro Sitzung)
-  const hinted = {};
-  function idleHint() {
-    if (S.tab === "woche" && S.wk === 0) {
-      if (findEl(".task.mine [data-done]")) return { id: "done", sel: ".task.mine [data-done]", text: "Schon fertig? Tipp auf <b>Erledigt</b>, dann sehen es die anderen im Flurfunk." };
-      if (findEl("[data-rescue]")) return { id: "rescue", sel: "[data-rescue]", text: "Diese Aufgabe ist überfällig. Übernimmst du sie, bekommst du ihre Punkte." };
-      if (findEl("[data-claim]")) return { id: "claim", sel: "[data-claim]", text: "Diese Aufgabe ist noch frei. Mit <b>Übernehme ich</b> gehört sie dir." };
-    }
-    if (S.tab === "settings" && isAdmin()) return { id: "market", sel: "[data-market]", text: "Hier findest du fertige Aufgabenpakete, zum Beispiel für die Grundreinigung übers Jahr." };
-    if (S.tab === "hilfe" && findEl("[data-take]")) return { id: "take", sel: "[data-take]", text: "Hier kannst du für jemanden einspringen." };
-    if (S.tab === "plan") return { id: "plan", sel: "#bnav [data-tab=woche], #tabs [data-tab=woche]", text: "Abhaken kannst du deine Aufgaben in der <b>Woche</b>." };
-    return null;
-  }
-  let idleTimer = null;
-  function armIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(onIdle, DEV.tour ? 25000 : 12000); }
-  function onIdle() {
-    if (TOURST || appMode() !== "wg" || $("#layer").innerHTML || document.hidden || uiBusy()) { armIdle(); return; }
-    if (!DEV.intro) { armIdle(); return; }
-    if (!DEV.tour) { tourStart(); return; }
-    const h = idleHint(); if (h && !hinted[h.id] && findEl(h.sel)) { hinted[h.id] = true; tourStart([h], true); }
-  }
-  ["pointerdown", "keydown", "touchstart"].forEach(ev => addEventListener(ev, e => { if (TOURST?.single && !e.target.closest?.(".tour-tip")) tourEnd(false); armIdle(); }, { passive: true, capture: true }));
-  addEventListener("scroll", () => { armIdle(); if (TOURST) requestAnimationFrame(tourPlace); }, { passive: true });
+  ["pointerdown", "keydown", "touchstart"].forEach(ev => addEventListener(ev, e => { if (TOURST?.single && !e.target.closest?.(".tour-tip")) tourEnd(false); }, { passive: true, capture: true }));
+  addEventListener("scroll", () => { if (TOURST) requestAnimationFrame(tourPlace); }, { passive: true });
   addEventListener("resize", () => { if (TOURST) tourPlace(); });
-  document.addEventListener("toggle", e => { const t = e.target.dataset?.help; if (t) { helpOpen[t] = e.target.open; if (!e.target.open) markHelpSeen(t); } }, true);
 
   // Mitbewohner ohne Admin-Rechte: Aufgabe vorschlagen
   function sheetSuggest() {
@@ -1607,7 +1613,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       <div class="field" id="te-days-f" ${isMulti(t) ? "" : "hidden"}><span style="font-size:14px;font-weight:600">An welchen Tagen?</span><div class="daypick">${DSHORT.map((n, i) => `<label><input type="checkbox" data-day="${i}" ${(isMulti(t) ? t.days : [0, 1, 2, 3, 4]).includes(i) ? "checked" : ""}><span>${n}</span></label>`).join("")}</div><span class="hint">Jeder Tag ist eine eigene Aufgabe und kann an jemand anderen gehen.</span></div>
       <div class="field" id="te-due-f" ${isMulti(t) ? "hidden" : ""}><label for="te-due">Erledigt bis</label><select id="te-due">${opt(DAYS.map((d, i) => [i, d]), t.due)}</select></div>
       <div class="field"><label for="te-pts">Aufwand</label><select id="te-pts">${opt([1, 2, 3].map(n => [n, `${"●".repeat(n)}${"○".repeat(3 - n)} ${PTS_TXT[n - 1]}`]), t.points)}</select></div>
-      <div class="row">${id === "new" ? "" : `<button type="button" class="btn quiet" style="margin-right:auto;color:var(--late)" data-tdel-ask="${id}">Löschen</button>`}<button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-tsave="${id}">Speichern</button></div>`);
+      <div class="row">${id === "new" ? "" : `<button type="button" class="btn quiet del2" data-tdel-ask="${id}"><span>Löschen</span><span aria-hidden="true">Wirklich löschen?</span></button>`}<button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-tsave="${id}">Speichern</button></div>`);
     $("#te-title").focus();
   }
   function saveTask(id) {
@@ -1618,10 +1624,10 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     if (multi && !days.length) { toast("Bitte mindestens einen Tag wählen."); return false; }
     const vals = { title, detail: $("#te-detail").value.trim(), every: multi ? 1 : Number($("#te-every").value), due: multi ? days[days.length - 1] : Number($("#te-due").value), points: Number($("#te-pts").value), days: multi && days.length > 1 ? days : null };
     if (id === "new") {
-      const t = { id: uid("t"), ...vals, doneText: doneTextOf(title) }; if (!t.days) delete t.days;
+      const t = { id: uid("t"), ...vals, doneText: doneTextOf(title), added: now() }; if (!t.days) delete t.days;
       t.offset = spreadOffset(t, S.tasks); S.tasks.push(t);
       post(S.me, `hat die Aufgabe „${title}“ angelegt (${freqTxt(t)}).`);
-      toast(t.every > 1 ? `Angelegt. Zum ersten Mal ${weekLabel(nextWeek(t))}.` : "Angelegt. Gilt ab dieser Woche.");
+      toast(nextWeek(t) ? `Angelegt. Zum ersten Mal ${weekLabel(nextWeek(t))}.` : "Angelegt. Gilt ab dieser Woche.");
     } else {
       const t = T(id), everyChanged = t.every !== vals.every;
       if (t.title !== title) t.doneText = doneTextOf(title);
@@ -1661,19 +1667,32 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   }
   function addPack(pid) {
     const p = PACKS.find(x => x.id === pid); if (!p) return 0;
-    const picked = [...document.querySelectorAll(".sheet input[data-pi]:checked")].map(el => p.tasks[Number(el.dataset.pi)]);
+    return addTasks(p, [...document.querySelectorAll(".sheet input[data-pi]:checked")].map(el => p.tasks[Number(el.dataset.pi)]));
+  }
+  function addTasks(p, picked) {
     let n = 0;
     for (const [title, detail, every, due, points, days] of picked) {
       if (S.tasks.some(t => sameTitle(t.title, title))) continue;
-      const t = { id: uid("t"), title, detail, every, due, points, doneText: doneTextOf(title), ...(days ? { days } : {}) };
+      const t = { id: uid("t"), title, detail, every, due, points, doneText: doneTextOf(title), added: now(), ...(days ? { days } : {}) };
       t.offset = spreadOffset(t, S.tasks); S.tasks.push(t); n++;
     }
     if (n) post(S.me, `hat ${n} ${n === 1 ? "Aufgabe" : "Aufgaben"} aus dem Paket „${p.name}“ übernommen.`);
     return n;
   }
 
+  // Erste Einrichtung: Eine neue WG hat keine Aufgaben. Der Admin wählt passende Pakete, mindestens eins.
+  function sheetStart() {
+    openSheet(`
+      <h2>Was fällt bei euch an?</h2>
+      <p class="lead">Wähl ein oder mehrere Pakete. Einzelne Aufgaben änderst oder löschst du später.</p>
+      <div class="choice">${PACKS.map(p => `<label><input type="checkbox" data-start-pack="${p.id}"><strong>${esc(p.name)}</strong><small>${esc(p.desc)} · ${p.tasks.length} Aufgaben</small></label>`).join("")}</div>
+      <div class="row"><button type="button" class="btn primary" data-start-go disabled>Übernehmen</button></div>`, true);
+  }
+  document.addEventListener("change", e => { if (e.target.matches?.("[data-start-pack]")) { const b = $("[data-start-go]"); if (b) b.disabled = !document.querySelector("[data-start-pack]:checked"); } });
+
   // ---------- Dialoge ----------
-  function openSheet(html) { $("#layer").innerHTML = `<div class="overlay" data-close><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`; $(".sheet input, .sheet select, .sheet button")?.focus(); }
+  // locked: Der Dialog schließt nicht durch Tippen daneben oder Escape (die erste Einrichtung)
+  function openSheet(html, locked = false) { $("#layer").innerHTML = `<div class="overlay" ${locked ? "data-locked" : "data-close"}><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`; $(".sheet input, .sheet select, .sheet button")?.focus(); }
   const closeSheet = () => { $("#layer").innerHTML = ""; };
 
   function sheetDone(k, jobId) {
@@ -1781,7 +1800,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   function saveDevice() { DEV.local = Object.fromEntries(LOCAL_KEYS.map(k => [k, S[k]])); try { localStorage.setItem(DEV_KEY, JSON.stringify(DEV)); } catch {} }
 
   // Leere WG-Felder, damit die Ansichten auch ohne WG funktionieren
-  const EMPTY = { meta: () => null, settings: () => DEFAULT_SETTINGS(null), parties: () => [], tasks: DEFAULT_TASKS, vacations: () => [], overrides: () => ({}), done: () => ({}), ratings: () => ({}), notes: () => ({}), claims: () => ({}), distributed: () => ({}), requests: () => [], feed: () => [], nudged: () => ({}), jobs: () => [], rules: () => [], nudges: () => [], ledger: () => [], subs: () => [] };
+  const EMPTY = { meta: () => null, settings: () => DEFAULT_SETTINGS(null), parties: () => [], tasks: () => [], vacations: () => [], overrides: () => ({}), done: () => ({}), ratings: () => ({}), notes: () => ({}), claims: () => ({}), distributed: () => ({}), requests: () => [], feed: () => [], nudged: () => ({}), jobs: () => [], rules: () => [], nudges: () => [], ledger: () => [], subs: () => [] };
   const emptyHH = () => Object.fromEntries(HH_KEYS.map(k => [k, EMPTY[k]()]));
 
   // Wochen relativ <-> absolut (siehe active())
@@ -1897,7 +1916,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
   // Geht an den Leitstand (eigener Server). Dort wird er gesichtet und erst nach Freigabe zu einer Aufgabe für die Entwicklung.
   // Mit geht nur, was unten im Formular steht – keine WG-Daten, keine Namen, kein Einladungscode.
   const REPORT_URL = "https://leitstand.91-98-206-40.sslip.io/api/report";
-  const APP_VERSION = "6c1d70e";
+  const APP_VERSION = "d674ee9";
   const reportMeta = () => ({ app: "flurfunk", version: APP_VERSION.startsWith("__") ? "dev" : APP_VERSION,
     view: appMode() === "wg" ? String(S.tab || "") : `start:${A.step}`, ua: navigator.userAgent, errors: RECENT_ERRORS.slice() });
   function sheetReport() {
@@ -2090,7 +2109,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
       const hh = blankHousehold(v("c-wg"), v("c-addr"), v("c-name"));
       S.me = hh.parties[0].id; S.tab = "woche";
       await createHousehold(hh);
-      A = A0(); render(); sheetInvite(); toast("WG gegründet. Lade jetzt deine Mitbewohner ein.");
+      A = A0(); render(); sheetStart();
       return;
     }
     if (kind === "join") {
@@ -2131,7 +2150,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     $("#reset").hidden = !S.meta?.demo;
     $("#demo-who").hidden = !S.meta?.demo;
     if (mode !== "wg") {
-      $("#tabs").hidden = true; $("#bnav").hidden = true;
+      $("#tabs").hidden = true; $("#bnav").hidden = true; $("#helpq").hidden = true;
       $("#sub").textContent = "";
       $("#app").innerHTML = mode === "wait" ? viewWaiting() : mode === "pick" ? viewPick() : viewStart();
       save(); return;
@@ -2149,17 +2168,16 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     const TABS = [["woche", "Woche"], ["plan", S.settings.mode === "plan" ? "Putzplan" : "Aufgabenliste"], ["stats", "Statistik"], ["urlaub", "Urlaub", nVac], ["hilfe", "Vertretungen", nOpen], ["settings", "WG-Einstellungen"], ...(hasRules() ? [["ordnung", "Hausordnung"]] : [])];
     $("#tabs").innerHTML = TABS.map(([k, l, c]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}${c ? `<span class="count">${c}</span>` : ""}</button>`).join("");
     let v = VIEWS[S.tab]();
-    if (!["woche", "stats"].includes(S.tab)) v = v.replace("</h1>", "</h1>" + helpBox(S.tab));
     const wide = ["stats", "plan", "settings", "feed"].includes(S.tab);
     // Untere Navigation (Handy)
     const MORE = ["urlaub", "hilfe", "settings", "ordnung"];
     const nb = [["woche", "Woche", ICON.week], ["plan", S.settings.mode === "plan" ? "Plan" : "Liste", ICON.plan], ["feed", "Flurfunk", ICON.feed], ["stats", "Statistik", ICON.stats], ["more", "Mehr", ICON.more, nOpen + nVac]];
     $("#bnav").innerHTML = nb.map(([k, l, ic, c]) => `<button type="button" ${k === "more" ? "data-more" : `data-tab="${k}"`} ${(k === S.tab || (k === "more" && MORE.includes(S.tab))) ? 'aria-current="page"' : ""}>${ic}<span>${l}</span>${c ? `<span class="dot">${c}</span>` : ""}</button>`).join("");
     $("#bnav").hidden = false;
-    armIdle();
-    if (!DEV.intro && !introShown && !$("#layer").innerHTML && !TOURST) { introShown = true; setTimeout(() => { if (!$("#layer").innerHTML) sheetIntro(1); }, 400); }
+    $("#helpq").hidden = false;
     if (TOURST) requestAnimationFrame(tourPlace);
     $("#app").innerHTML = wide ? `<div class="grid wide"><div class="main">${v}</div></div>` : `<div class="grid"><div class="main">${v}</div><aside>${feedView()}</aside></div>`;
+    tipify($("#app"));
     save();
   }
   // Speichern: Geräte-Teil in localStorage, WG-Teil ins Yjs-Dokument (nur Unterschiede, verschlüsselt an den Sync-Server)
@@ -2174,6 +2192,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     const d = b.dataset;
     // Gerät, WG
     if (b.id === "acct" || b.id === "sync" || d.device !== undefined) { sheetDevice(); return; }
+    if (b.id === "helpq") { sheetHelp(S.tab); return; }
     if (d.astep) { setA({ step: d.astep }); return; }
     if (d.scan !== undefined) { sheetScan(); return; }
     if (d.report !== undefined) { sheetReport(); return; }
@@ -2226,7 +2245,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     if ((d.redit || d.rsave || d.rdelAsk || d.rdel || d.rsuggest !== undefined || d.rsuggestAdd !== undefined) && !isAdmin()) { toast("Nur der Admin kann die Hausordnung ändern."); return; }
     if (d.redit) { sheetRule(d.redit); return; }
     if (d.rsave) { if (saveRule(d.rsave)) { closeSheet(); render(); } return; }
-    if (d.rdelAsk) { const id = d.rdelAsk; b.textContent = "Wirklich löschen?"; delete b.dataset.rdelAsk; b.dataset.rdel = id; return; }
+    if (d.rdelAsk) { const id = d.rdelAsk; armDelete(b); delete b.dataset.rdelAsk; b.dataset.rdel = id; return; }
     if (d.rdel) { const r = S.rules.find(x => x.id === d.rdel); S.rules = S.rules.filter(x => x.id !== d.rdel); if (r) post(S.me, `hat „${r.title}“ aus der Hausordnung entfernt.`); closeSheet(); toast("Regel gelöscht."); render(); return; }
     if (d.rsuggest !== undefined) { sheetRuleSuggest(); return; }
     if (d.rsuggestAdd !== undefined) {
@@ -2238,16 +2257,25 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     if (d.tsuggest !== undefined) { sheetSuggest(); return; }
     if (d.tsuggestSend !== undefined) { const t = $("#sg-text").value.trim(); if (!t) { toast("Bitte kurz beschreiben, was fehlt."); return; } post(S.me, `schlägt eine neue Aufgabe vor: „${t}“`); closeSheet(); toast("Vorschlag steht im Flurfunk."); render(); return; }
     // Aufgaben und Marktplatz (nur Admin)
-    if ((d.tedit || d.tsave || d.tdelAsk || d.tdel || d.market !== undefined || d.pack || d.packAdd) && !isAdmin()) { toast("Nur der Admin kann Aufgaben ändern."); return; }
+    if ((d.tedit || d.tsave || d.tdelAsk || d.tdel || d.market !== undefined || d.pack || d.packAdd || d.start !== undefined || d.startGo !== undefined) && !isAdmin()) { toast("Nur der Admin kann Aufgaben ändern."); return; }
+    if (d.start !== undefined) { sheetStart(); return; }
+    if (d.startGo !== undefined) {
+      const packs = [...document.querySelectorAll("[data-start-pack]:checked")].map(el => PACKS.find(p => p.id === el.dataset.startPack)).filter(Boolean);
+      if (!packs.length) { toast("Bitte mindestens ein Paket wählen."); return; }
+      const n = packs.reduce((s, p) => s + addTasks(p, p.tasks), 0);
+      closeSheet(); render();
+      if (S.parties.length === 1) { sheetInvite(); toast(`${n} Aufgaben übernommen. Lade jetzt deine Mitbewohner ein.`); } else toast(`${n} Aufgaben übernommen.`);
+      return;
+    }
     if (d.tedit) { sheetTask(d.tedit); return; }
     if (d.tsave) { if (saveTask(d.tsave)) { closeSheet(); render(); } return; }
-    if (d.tdelAsk) { const id = d.tdelAsk; b.textContent = "Wirklich löschen?"; delete b.dataset.tdelAsk; b.dataset.tdel = id; return; }
+    if (d.tdelAsk) { const id = d.tdelAsk; armDelete(b); delete b.dataset.tdelAsk; b.dataset.tdel = id; return; }
     if (d.tdel) { deleteTask(d.tdel); closeSheet(); toast("Aufgabe gelöscht. Erledigtes bleibt in der Statistik."); render(); return; }
     if (d.market !== undefined) { sheetMarket(); return; }
     if (d.pack) { sheetPack(d.pack); return; }
     if (d.packAdd) { const n = addPack(d.packAdd); closeSheet(); toast(n ? `${n} ${n === 1 ? "Aufgabe" : "Aufgaben"} übernommen.` : "Nichts ausgewählt."); render(); return; }
     if (d.copy) { const t = d.copy; (navigator.clipboard?.writeText ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast("Kopiert."), () => toast("Bitte den Code markieren und kopieren.")); return; }
-    if (d.tab) { markHelpSeen(S.tab); S.tab = d.tab; closeSheet(); render(); window.scrollTo({ top: 0 }); return; }
+    if (d.tab) { S.tab = d.tab; closeSheet(); render(); window.scrollTo({ top: 0 }); return; }
     if (d.more !== undefined) { sheetMore(); return; }
     if (d.wk !== undefined) { S.wk = d.wk === "0" ? 0 : S.wk + Number(d.wk); render(); return; }
     if (d.range) { S.statRange = Number(d.range); render(); return; }
@@ -2356,7 +2384,7 @@ body { background: radial-gradient(1100px 360px at 50% -170px, var(--accent-soft
     (S.notes[f.dataset.note] ||= []).push({ by: S.me, text, at: now() });
     toast("Anmerkung gespeichert."); render();
   });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#layer").innerHTML) closeSheet(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#layer").innerHTML && !$("#layer [data-locked]")) closeSheet(); });
   $("#reset").addEventListener("click", () => {
     if (!S.meta?.demo) return;
     const me = S.me; seed(); if (isMember(me)) S.me = me;
